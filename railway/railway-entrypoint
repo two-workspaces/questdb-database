@@ -1,0 +1,163 @@
+#!/bin/bash
+# Start script for QuestDB on Railway: checks the variables and the volume, sizes QuestDB for the
+# service's memory, then runs it and starts it again when it dies. What can't work shows a page
+# saying what to fix, and the deploy stays up.
+set -uo pipefail
+log() { echo "railway: $*"; }
+notice() { exec railway-notice "$@"; }
+data=/var/lib/questdb
+
+# ---- Settings that would lock people out or let strangers in ----
+
+if [ "${PORT:-9003}" != 9003 ]; then
+	notice "Set PORT to 9003" "Railway checks this service's health on <b>PORT</b>, and QuestDB answers health checks on 9003. The public domain has its own port, 9000, under Settings, Networking. Set <b>PORT</b> back to <code>9003</code> and redeploy."
+fi
+
+password_ok() { [[ $1 =~ ^[\!-~]{16,200}$ ]]; }
+rule="must be 16 to 200 characters: letters, digits and common symbols, without spaces. Generate one with <code>openssl rand -hex 24</code>, set it and redeploy."
+name_ok() { [[ $1 =~ ^[A-Za-z0-9._@-]{1,64}$ ]]; }
+
+export QDB_HTTP_USER=${QDB_HTTP_USER:-admin} QDB_PG_USER=${QDB_PG_USER:-admin}
+name_ok "$QDB_HTTP_USER" || notice "Change QDB_HTTP_USER" "The service variable <b>QDB_HTTP_USER</b> must be 1 to 64 letters, digits, dots, dashes, underscores or @."
+name_ok "$QDB_PG_USER" || notice "Change QDB_PG_USER" "The service variable <b>QDB_PG_USER</b> must be 1 to 64 letters, digits, dots, dashes, underscores or @."
+password_ok "${QDB_HTTP_PASSWORD:-}" || notice "Set QDB_HTTP_PASSWORD" "The service variable <b>QDB_HTTP_PASSWORD</b> $rule It is the password for the web console and the HTTP API, and without it anyone could open this database."
+password_ok "${QDB_PG_PASSWORD:-}" || notice "Set QDB_PG_PASSWORD" "The service variable <b>QDB_PG_PASSWORD</b> $rule It is the password for Postgres clients. QuestDB's own default is the same everywhere, so it isn't used here."
+case ${QDB_PG_READONLY_USER_ENABLED:-false} in
+[Tt][Rr][Uu][Ee])
+	password_ok "${QDB_PG_READONLY_PASSWORD:-}" || notice "Set QDB_PG_READONLY_PASSWORD" "You turned on the read-only Postgres user. The service variable <b>QDB_PG_READONLY_PASSWORD</b> $rule"
+	;;
+esac
+
+# ILP over TCP has no login unless a key file is set up, so a public address for it is refused.
+export QDB_LINE_TCP_ENABLED=${QDB_LINE_TCP_ENABLED:-false}
+if [ "${RAILWAY_TCP_APPLICATION_PORT:-}" = 9009 ] && [ -z "${QDB_LINE_TCP_AUTH_DB_PATH:-}" ]; then
+	notice "Close port 9009" "This service has a public TCP proxy on port 9009, where QuestDB takes rows from anybody without a login. Remove the proxy under Settings, Networking and send rows over HTTPS instead, or set up a key file and name it in <b>QDB_LINE_TCP_AUTH_DB_PATH</b>. Then redeploy."
+fi
+
+if ! awk -v d="$data" '$2 == d { found = 1 } END { exit !found }' /proc/self/mounts; then
+	notice "Attach a volume at $data" "QuestDB keeps every table in <code>$data</code>, and this service has no volume there, so a redeploy would delete them. Attach one with that mount path and redeploy."
+fi
+
+# ---- Memory ----
+
+# Memory this service may use, in MB. A Railway replica that runs as a VM has no cgroup limit on
+# some boots, and starts with only part of its memory; then the machine's own size is the best
+# answer there is, and a small one can be any small plan.
+limit=$(cat /sys/fs/cgroup/memory.max 2>/dev/null || echo max)
+if [[ $limit =~ ^[0-9]+$ ]] && [ "$limit" -lt $((1 << 40)) ]; then
+	limit=$((limit / 1048576))
+	seen="$limit MB limit"
+else
+	limit=$(awk '/^MemTotal:/ { print int($2 / 1024) }' /proc/meminfo)
+	seen="$limit MB in this machine, no limit given"
+	[ "$limit" -ge 900 ] || limit=476
+fi
+if [ "$limit" -lt 450 ]; then
+	notice "QuestDB needs 0.5 GB of memory" "This service has $limit MB. Raise its memory limit under Settings, Resources to at least 0.5 GB and redeploy."
+fi
+
+# QuestDB uses three kinds of memory: the Java heap, memory it takes itself for queries and
+# imports, and the system's file cache. QuestDB counts only the second kind and stops the query
+# or import that goes over its limit with an error. Its default limit, 90% of all memory, leaves
+# no room for the other two, so the kernel would kill the whole server first.
+heap=$((limit / 6))
+[ $heap -ge 128 ] || heap=128
+[ $heap -le 2048 ] || heap=2048
+spare=$((limit / 10))
+[ $spare -ge 48 ] || spare=48
+[ $spare -le 1024 ] || spare=1024
+native=$((limit - heap - 130 - spare))
+
+cpus=$(nproc)
+use=$((limit / 512))
+[ $use -ge 2 ] || use=2
+[ $use -le 8 ] || use=8
+[ $use -le "$cpus" ] || use=$cpus
+
+# A variable set on the service wins over these.
+preset() { [ -n "${!1+x}" ] || export "$1=$2"; }
+preset QDB_RAM_USAGE_LIMIT_BYTES $((native * 1048576))
+# Room set aside in advance. These grow when they have to; QuestDB's defaults take over 100 MB
+# of heap at rest.
+preset QDB_CAIRO_LEXER_POOL_CAPACITY 256
+preset QDB_CAIRO_EXPRESSION_POOL_CAPACITY 1024
+preset QDB_CAIRO_COLUMN_POOL_CAPACITY 512
+preset QDB_CAIRO_MODEL_POOL_CAPACITY 64
+# Every open column of every table takes this much of the volume in advance; the default is 16 MB,
+# which fills a small volume with almost no data.
+preset QDB_CAIRO_WRITER_DATA_APPEND_PAGE_SIZE 1M
+preset QDB_CAIRO_WRITER_DATA_INDEX_VALUE_APPEND_PAGE_SIZE 1M
+# QuestDB writes 170 columns of its own statistics to a table every second. The same numbers are
+# at :9003/metrics.
+preset QDB_METRICS_PERSIST_ENABLED false
+preset QDB_TELEMETRY_ENABLED false
+preset QDB_LOG_W_STDOUT_LEVEL ERROR
+preset QDB_BROWSER_TLS_TERMINATION_ENABLED true
+if [ "$limit" -lt 3000 ]; then
+	preset QDB_WAL_APPLY_WORKER_COUNT 1
+	preset QDB_MAT_VIEW_REFRESH_WORKER_COUNT 1
+	preset QDB_LIVE_VIEW_REFRESH_WORKER_COUNT 1
+	preset QDB_VIEW_COMPILER_WORKER_COUNT 1
+	preset QDB_CAIRO_O3_COLUMN_MEMORY_SIZE 1M
+fi
+jvm="-Xmx${heap}m -XX:ActiveProcessorCount=$use -XX:+ExitOnOutOfMemoryError ${JVM_PREPEND:-}"
+
+ulimit -n "$(ulimit -Hn)" 2>/dev/null
+log "$seen, $cpus CPUs, heap $heap MB, queries $native MB, $use threads per pool; open files $(ulimit -n), max_map_count $(cat /proc/sys/vm/max_map_count 2>/dev/null); volume $(df -Pm $data | awk 'NR == 2 { print $4 " of " $2 " MB free" }') on $(awk -v d=$data '$2 == d { print $3 }' /proc/self/mounts)"
+
+# ---- Run ----
+
+out=/tmp/questdb.log
+run_questdb() {
+	exec env -u PORT JVM_PREPEND="$jvm" /docker-entrypoint.sh
+}
+run_relay() {
+	exec setpriv --reuid=haproxy --regid=haproxy --clear-groups env -i PATH="$PATH" haproxy -db -f /usr/local/share/railway/relay.cfg
+}
+
+questdb= relay=
+stop() {
+	trap '' TERM INT
+	[ -z "$questdb" ] || kill -TERM "$questdb" 2>/dev/null && wait "$questdb" 2>/dev/null
+	[ -z "$relay" ] || kill -TERM "$relay" 2>/dev/null
+	log "stopped"
+	exit 0
+}
+trap stop TERM INT
+
+fails=0
+while :; do
+	if [ -z "$questdb" ]; then
+		: >$out
+		(run_questdb) > >(tee -a $out) 2>&1 &
+		questdb=$!
+		started=$SECONDS
+	fi
+	if [ -z "$relay" ] && [ -s /proc/net/if_inet6 ]; then
+		(run_relay) &
+		relay=$!
+	fi
+	sleep 2 &
+	wait $!
+	if [ -n "$relay" ] && ! kill -0 "$relay" 2>/dev/null; then
+		wait "$relay" 2>/dev/null
+		log "the IPv6 relay stopped with code $?: starting it again"
+		relay=
+	fi
+	if kill -0 "$questdb" 2>/dev/null; then
+		[ "$(stat -c %s $out)" -lt 5000000 ] || : >$out
+		continue
+	fi
+	wait "$questdb" 2>/dev/null
+	code=$?
+	questdb=
+	why="with code $code"
+	[ $code != 137 ] || why="because it was killed, most likely for using more memory than the service has"
+	log "QuestDB stopped $why: starting it again"
+	if [ $((SECONDS - started)) -lt 30 ]; then fails=$((fails + 1)); else fails=0; fi
+	if [ $fails -ge 4 ]; then
+		[ -z "$relay" ] || kill -TERM "$relay" 2>/dev/null && wait "$relay" 2>/dev/null
+		last=$(grep -E ' [EC] |ERROR|Exception|rror:' $out | grep -v '^\s*at ' | tail -n 5 | cut -c1-400 | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+		notice "QuestDB can't start" "It stopped four times in a row $why. Its last words: <pre style=\"white-space:pre-wrap\">$last</pre> If you added or changed a <code>QDB_</code> variable, check it. If the volume is full, make it larger. Then redeploy."
+	fi
+done

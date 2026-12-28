@@ -1,0 +1,27 @@
+#!/bin/bash
+# railway-notice TITLE BODY
+# Serves a page that explains why QuestDB isn't running, as an unprivileged user, and replaces
+# this process: the deploy stays up showing the page. Nothing on the volume is touched.
+set -u
+title=$1 body=$2
+echo "railway: $title. $body" | sed 's/<[^>]*>//g'
+mkdir -p /tmp/railway-notice
+cat >/tmp/railway-notice/index.html <<PAGE
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>QuestDB: ${title}</title>
+<body style="font:16px/1.5 system-ui,sans-serif;max-width:40em;margin:4em auto;padding:0 1em">
+<h1>${title}</h1>
+<p>${body}</p>
+<p style="color:#555">QuestDB isn't running right now. Your data is where it was.</p>
+</body></html>
+PAGE
+chmod 755 /tmp/railway-notice
+chmod 644 /tmp/railway-notice/index.html
+cfg=/usr/local/share/railway/notice.cfg
+# A machine without IPv6 can't bind ::.
+if [ ! -s /proc/net/if_inet6 ]; then
+	sed 's/bind :::\([0-9]*\) v4v6/bind *:\1/' $cfg >/tmp/railway-notice/notice.cfg
+	cfg=/tmp/railway-notice/notice.cfg
+fi
+# env -i: this process needs none of the service's secrets.
+exec setpriv --reuid=haproxy --regid=haproxy --clear-groups env -i PATH="$PATH" haproxy -db -f $cfg

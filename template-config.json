@@ -1,0 +1,80 @@
+{
+  "buckets": {},
+  "services": {
+    "92e04b47-6e48-426b-8e43-507a1c8040dd": {
+      "icon": "https://raw.githubusercontent.com/two-workspaces/questdb-database/main/icon.svg",
+      "name": "QuestDB",
+      "build": {},
+      "source": {
+        "image": "ghcr.io/two-workspaces/questdb-database:TAG"
+      },
+      "deploy": {
+        "startCommand": null,
+        "healthcheckPath": "/status",
+        "restartPolicyType": "ON_FAILURE",
+        "restartPolicyMaxRetries": 10,
+        "requiredMountPath": "/var/lib/questdb"
+      },
+      "volumeMounts": {
+        "19ddd18a-5c79-4e73-a4d8-f0397e650b00": {
+          "mountPath": "/var/lib/questdb"
+        }
+      },
+      "networking": {
+        "serviceDomains": {
+          "<hasDomain>:9000": {
+            "port": 9000
+          }
+        },
+        "tcpProxies": {}
+      },
+      "variables": {
+        "QDB_HTTP_USER": {
+          "defaultValue": "admin",
+          "description": "User name for the web console and the HTTP API.",
+          "isOptional": false
+        },
+        "QDB_HTTP_PASSWORD": {
+          "defaultValue": "${{secret(32, \"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\")}}",
+          "description": "Generated password for the web console and the HTTP API. Change it and redeploy to replace it.",
+          "isOptional": false
+        },
+        "QDB_PG_USER": {
+          "defaultValue": "admin",
+          "description": "User name for Postgres clients.",
+          "isOptional": false
+        },
+        "QDB_PG_PASSWORD": {
+          "defaultValue": "${{secret(32, \"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789\")}}",
+          "description": "Generated password for Postgres clients. Change it and redeploy to replace it.",
+          "isOptional": false
+        },
+        "QDB_PRIVATE_HTTP_URL": {
+          "defaultValue": "http://${{RAILWAY_PRIVATE_DOMAIN}}:9000",
+          "description": "HTTP address for services in the same project; leave as is.",
+          "isOptional": false
+        },
+        "QDB_PRIVATE_PG_URL": {
+          "defaultValue": "postgresql://${{QDB_PG_USER}}:${{QDB_PG_PASSWORD}}@${{RAILWAY_PRIVATE_DOMAIN}}:8812/qdb",
+          "description": "Postgres address for services in the same project; leave as is and reference it from your app.",
+          "isOptional": false
+        },
+        "PORT": {
+          "defaultValue": "9003",
+          "description": "Port of the health check. The public domain uses port 9000. Leave as is.",
+          "isOptional": false
+        },
+        "RAILWAY_HEALTHCHECK_TIMEOUT_SEC": {
+          "defaultValue": "300",
+          "description": "Time a start may take before the deploy counts as failed.",
+          "isOptional": false
+        },
+        "RAILWAY_DEPLOYMENT_DRAINING_SECONDS": {
+          "defaultValue": "60",
+          "description": "Time for QuestDB to close its tables before a redeploy.",
+          "isOptional": false
+        }
+      }
+    }
+  }
+}
