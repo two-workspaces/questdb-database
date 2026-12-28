@@ -161,7 +161,8 @@ while :; do
 		questdb=$!
 		started=$SECONDS
 	fi
-	if [ -z "$relay" ] && [ -s /proc/net/if_inet6 ]; then
+	# proc reports size zero even with IPv6 addresses. Test readability instead.
+	if [ -z "$relay" ] && [ -r /proc/net/if_inet6 ]; then
 		(run_relay) &
 		relay=$!
 	fi

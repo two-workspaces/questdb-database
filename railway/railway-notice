@@ -19,7 +19,8 @@ chmod 755 /tmp/railway-notice
 chmod 644 /tmp/railway-notice/index.html
 cfg=/usr/local/share/railway/notice.cfg
 # A machine without IPv6 can't bind ::.
-if [ ! -s /proc/net/if_inet6 ]; then
+# proc reports size zero even with IPv6 addresses. Test readability instead.
+if [ ! -r /proc/net/if_inet6 ]; then
 	sed 's/bind :::\([0-9]*\) v4v6/bind *:\1/' $cfg >/tmp/railway-notice/notice.cfg
 	cfg=/tmp/railway-notice/notice.cfg
 fi
