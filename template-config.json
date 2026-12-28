@@ -73,6 +73,11 @@
           "defaultValue": "60",
           "description": "Time for QuestDB to close its tables before a redeploy.",
           "isOptional": false
+        },
+        "QDB_CAIRO_ADAPTIVE_COMMIT_GROUP_WINDOW": {
+          "defaultValue": "0",
+          "description": "Flush the WAL sequencer log before acknowledging each commit. Keep 0 for durability. A longer window trades durability for write speed.",
+          "isOptional": false
         }
       }
     }

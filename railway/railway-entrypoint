@@ -90,6 +90,8 @@ preset QDB_CAIRO_WRITER_DATA_INDEX_VALUE_APPEND_PAGE_SIZE 1M
 # By default nothing is forced to the disk, and a host that loses power can leave tables damaged.
 # This mode flushes the write-ahead log of each commit, and a start repairs the tables from it.
 preset QDB_CAIRO_COMMIT_MODE adaptive
+# Without this, a power cut can lose acknowledged WAL writes from the last 50 ms.
+preset QDB_CAIRO_ADAPTIVE_COMMIT_GROUP_WINDOW 0
 # QuestDB writes 170 columns of its own statistics to a table every second otherwise.
 preset QDB_METRICS_PERSIST_ENABLED false
 preset QDB_TELEMETRY_ENABLED false
