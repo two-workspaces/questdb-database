@@ -87,11 +87,13 @@ preset QDB_CAIRO_MODEL_POOL_CAPACITY 64
 # which fills a small volume with almost no data.
 preset QDB_CAIRO_WRITER_DATA_APPEND_PAGE_SIZE 1M
 preset QDB_CAIRO_WRITER_DATA_INDEX_VALUE_APPEND_PAGE_SIZE 1M
-# QuestDB writes 170 columns of its own statistics to a table every second. The same numbers are
-# at :9003/metrics.
+# QuestDB writes 170 columns of its own statistics to a table every second otherwise.
 preset QDB_METRICS_PERSIST_ENABLED false
 preset QDB_TELEMETRY_ENABLED false
 preset QDB_LOG_W_STDOUT_LEVEL ERROR
+# Railway's health check has no password. The same switch opens /metrics on this port, which only
+# the private network can reach, once QDB_METRICS_ENABLED is on.
+preset QDB_HTTP_HEALTH_CHECK_AUTHENTICATION_REQUIRED false
 preset QDB_BROWSER_TLS_TERMINATION_ENABLED true
 if [ "$limit" -lt 3000 ]; then
 	preset QDB_WAL_APPLY_WORKER_COUNT 1
