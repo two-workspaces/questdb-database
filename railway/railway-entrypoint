@@ -60,13 +60,13 @@ fi
 # imports, and the system's file cache. QuestDB counts only the second kind and stops the query
 # or import that goes over its limit with an error. Its default limit, 90% of all memory, leaves
 # no room for the other two, so the kernel would kill the whole server first.
-heap=$((limit / 6))
-[ $heap -ge 128 ] || heap=128
+heap=$((limit / 5))
+[ $heap -ge 144 ] || heap=144
 [ $heap -le 2048 ] || heap=2048
 spare=$((limit / 10))
 [ $spare -ge 48 ] || spare=48
 [ $spare -le 1024 ] || spare=1024
-native=$((limit - heap - 130 - spare))
+native=$((limit - heap - 145 - spare))
 
 cpus=$(nproc)
 use=$((limit / 512))
@@ -101,8 +101,25 @@ if [ "$limit" -lt 3000 ]; then
 	preset QDB_LIVE_VIEW_REFRESH_WORKER_COUNT 1
 	preset QDB_VIEW_COMPILER_WORKER_COUNT 1
 	preset QDB_CAIRO_O3_COLUMN_MEMORY_SIZE 1M
+	# Every open connection holds one of each; the defaults are 2 MB for HTTP and 1 MB for Postgres.
+	preset QDB_HTTP_SEND_BUFFER_SIZE 512K
+	preset QDB_HTTP_RECV_BUFFER_SIZE 256K
+	preset QDB_PG_SEND_BUFFER_SIZE 512K
+	preset QDB_PG_RECV_BUFFER_SIZE 256K
 fi
-jvm="-Xmx${heap}m -XX:ActiveProcessorCount=$use -XX:+ExitOnOutOfMemoryError ${JVM_PREPEND:-}"
+if [ "$limit" -lt 900 ]; then
+	preset QDB_HTTP_NET_CONNECTION_LIMIT 64
+	preset QDB_PG_NET_CONNECTION_LIMIT 32
+fi
+# Without these, the system library keeps memory that a finished query gave back. QuestDB no longer
+# counts it, so the next large query got the whole server killed instead of an error.
+preset MALLOC_ARENA_MAX 2
+preset MALLOC_MMAP_THRESHOLD_ 131072
+preset MALLOC_TRIM_THRESHOLD_ 131072
+# On small plans, the standard Java compiler instead of GraalVM's: its peak was 40 MB lower.
+jit=
+[ "$limit" -ge 3000 ] || jit="-XX:+UnlockExperimentalVMOptions -XX:-UseJVMCICompiler"
+jvm="$jit -Xmx${heap}m -Xmn$((heap / 4))m -XX:ActiveProcessorCount=$use -XX:+ExitOnOutOfMemoryError ${JVM_PREPEND:-}"
 
 ulimit -n "$(ulimit -Hn)" 2>/dev/null
 log "$seen, $cpus CPUs, heap $heap MB, queries $native MB, $use threads per pool; open files $(ulimit -n), max_map_count $(cat /proc/sys/vm/max_map_count 2>/dev/null); volume $(df -Pm $data | awk 'NR == 2 { print $4 " of " $2 " MB free" }') on $(awk -v d=$data '$2 == d { print $3 }' /proc/self/mounts)"
@@ -160,6 +177,9 @@ while :; do
 	if [ $fails -ge 4 ]; then
 		[ -z "$relay" ] || kill -TERM "$relay" 2>/dev/null && wait "$relay" 2>/dev/null
 		last=$(grep -E ' [EC] |ERROR|Exception|rror:' $out | grep -v '^\s*at ' | tail -n 5 | cut -c1-400 | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
-		notice "QuestDB can't start" "It stopped four times in a row $why. Its last words: <pre style=\"white-space:pre-wrap\">$last</pre> If you added or changed a <code>QDB_</code> variable, check it. If the volume is full, make it larger. Then redeploy."
+		if [[ $last == *"[28]"* || $last == *"No space left"* ]]; then
+			notice "The volume is full" "QuestDB needs a little free space to start, and the volume at <code>$data</code> has none left. Make the volume larger in its settings and redeploy this service. Rows that QuestDB had accepted are still there."
+		fi
+		notice "QuestDB can't start" "It stopped four times in a row $why. Its last words: <pre style=\"white-space:pre-wrap\">$last</pre> If you added or changed a <code>QDB_</code> variable, check it. Then redeploy."
 	fi
 done

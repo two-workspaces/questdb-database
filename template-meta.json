@@ -3,5 +3,6 @@
   "short_name": "QuestDB Database",
   "description": "Time series database with fast SQL, for metrics, IoT and market data",
   "category": "Storage",
-  "image": "https://raw.githubusercontent.com/two-workspaces/questdb-database/main/icon.svg"
+  "image": "https://raw.githubusercontent.com/two-workspaces/questdb-database/main/icon.svg",
+  "id": "cf5c36c6-34a3-43e1-b33f-a1e769709f9b"
 }
