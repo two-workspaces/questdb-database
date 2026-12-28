@@ -6,10 +6,10 @@
       "name": "QuestDB",
       "build": {},
       "source": {
-        "image": "ghcr.io/two-workspaces/questdb-database:16ce7a9"
+        "image": "ghcr.io/two-workspaces/questdb-database:a3dd444"
       },
       "deploy": {
-        "startCommand": null,
+        "startCommand": "bash -c 'sed -i \"s|-s /proc/net/if_inet6|-r /proc/net/if_inet6|g\" /usr/local/bin/railway-entrypoint /usr/local/bin/railway-notice && exec railway-entrypoint'",
         "healthcheckPath": "/status",
         "restartPolicyType": "ON_FAILURE",
         "restartPolicyMaxRetries": 10,
