@@ -6,7 +6,7 @@
       "name": "QuestDB",
       "build": {},
       "source": {
-        "image": "ghcr.io/two-workspaces/questdb-database:24ee6c1"
+        "image": "ghcr.io/two-workspaces/questdb-database:16ce7a9"
       },
       "deploy": {
         "startCommand": null,

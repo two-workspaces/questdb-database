@@ -87,6 +87,9 @@ preset QDB_CAIRO_MODEL_POOL_CAPACITY 64
 # which fills a small volume with almost no data.
 preset QDB_CAIRO_WRITER_DATA_APPEND_PAGE_SIZE 1M
 preset QDB_CAIRO_WRITER_DATA_INDEX_VALUE_APPEND_PAGE_SIZE 1M
+# By default nothing is forced to the disk, and a host that loses power can leave tables damaged.
+# This mode flushes the write-ahead log of each commit, and a start repairs the tables from it.
+preset QDB_CAIRO_COMMIT_MODE adaptive
 # QuestDB writes 170 columns of its own statistics to a table every second otherwise.
 preset QDB_METRICS_PERSIST_ENABLED false
 preset QDB_TELEMETRY_ENABLED false
@@ -106,6 +109,12 @@ if [ "$limit" -lt 3000 ]; then
 	preset QDB_HTTP_RECV_BUFFER_SIZE 256K
 	preset QDB_PG_SEND_BUFFER_SIZE 512K
 	preset QDB_PG_RECV_BUFFER_SIZE 256K
+	# And the kernel's own buffers, which count too: 60 clients sending at once took 190 MB, and the
+	# server was killed.
+	preset QDB_HTTP_NET_CONNECTION_RCVBUF 128K
+	preset QDB_HTTP_NET_CONNECTION_SNDBUF 128K
+	preset QDB_PG_NET_CONNECTION_RCVBUF 128K
+	preset QDB_PG_NET_CONNECTION_SNDBUF 128K
 fi
 if [ "$limit" -lt 900 ]; then
 	preset QDB_HTTP_NET_CONNECTION_LIMIT 64
